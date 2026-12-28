@@ -114,9 +114,13 @@ to move, `e` to export, `q` to quit.
 - **DNS email authentication**: SPF presence and permissive `+all`/`?all`,
   DMARC presence and monitoring-only `p=none`, DKIM on common selectors
   (`default`, `google`, `selector1`, `selector2`, `k1`, `mail`, `s1`,
-  `s2`, `dkim`, `smtp`), MTA-STS, CAA and DNSSEC validation. CAA and DS
-  records are read over DNS-over-HTTPS because the standard resolver does
-  not expose those record types.
+  `s2`, `dkim`, `smtp`), MTA-STS, TLS-RPT (including a usable `rua`
+  report destination), BIMI, CAA and DNSSEC validation. BIMI is
+  reported for inventory and never scored: it is a brand indicator
+  that needs DMARC enforcement, not a security control, but a
+  published record with a non-HTTPS logo or authority URL is flagged.
+  CAA and DS records are read over DNS-over-HTTPS because the standard
+  resolver does not expose those record types.
 - **Fingerprint**: stack markers from headers, session-cookie names and
   page source: server and generator banners, platforms (Cloudflare,
   CloudFront, Vercel, Netlify), frameworks by their runtime globals and
