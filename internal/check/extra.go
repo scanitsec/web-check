@@ -157,6 +157,7 @@ func checkTLSDetail(state *tls.ConnectionState, host string) []Finding {
 var dkimSelectors = []string{"default", "google", "selector1", "selector2", "k1", "mail", "s1", "s2", "dkim", "smtp"}
 
 func checkEmailDNS(ctx context.Context, host string, lookupTXT func(ctx context.Context, name string) ([]string, error), doh func(ctx context.Context, name, recordType string) (bool, []string, error)) []Finding {
+	host = dnsHost(host)
 	if host == "" || net.ParseIP(host) != nil {
 		return nil
 	}
@@ -192,6 +193,69 @@ func checkEmailDNS(ctx context.Context, host string, lookupTXT func(ctx context.
 			ID: "dns.mta-sts", Severity: SeverityLow, Passed: false,
 			Title:  "MTA-STS missing",
 			Detail: "No _mta-sts TXT record, so sending servers may deliver over plain SMTP when STARTTLS fails.",
+		})
+	}
+
+	records, _ = lookupTXT(ctx, "_smtp._tls."+host)
+	if rec := findRecord(records, "v=tlsrptv1"); rec != "" {
+		if rua := recordTags(rec)["rua"]; validReportURI(rua) {
+			out = append(out, Finding{
+				ID: "dns.tls-rpt", Severity: SeverityInfo, Passed: true,
+				Title: "TLS-RPT record", Detail: "SMTP TLS reports go to " + rua + ".",
+			})
+		} else {
+			out = append(out, Finding{
+				ID: "dns.tls-rpt", Severity: SeverityLow, Passed: false,
+				Title:  "TLS-RPT record has no report destination",
+				Detail: "The _smtp._tls record has no usable rua (a mailto: or https: URI), so TLS failure reports have nowhere to go: " + rec,
+			})
+		}
+	} else {
+		out = append(out, Finding{
+			ID: "dns.tls-rpt", Severity: SeverityLow, Passed: false,
+			Title:  "TLS-RPT missing",
+			Detail: "No _smtp._tls TXT record, so nobody reports STARTTLS failures or downgrade attempts against this domain. TLS-RPT is the reporting half of MTA-STS.",
+		})
+	}
+
+	// BIMI is a brand indicator, not a security control: it needs DMARC
+	// enforcement and usually a paid certificate, so absence is reported
+	// for inventory and never scored. A published record is validated.
+	records, _ = lookupTXT(ctx, "default._bimi."+host)
+	if rec := findRecord(records, "v=bimi1"); rec != "" {
+		tags := recordTags(rec)
+		switch logo, authority := tags["l"], tags["a"]; {
+		case logo == "" && authority == "":
+			out = append(out, Finding{
+				ID: "dns.bimi", Severity: SeverityInfo, Passed: true,
+				Title: "BIMI declined", Detail: "The default._bimi record opts out explicitly (empty l=), so no logo is expected in inboxes.",
+			})
+		case !isHTTPSURL(logo):
+			out = append(out, Finding{
+				ID: "dns.bimi", Severity: SeverityLow, Passed: false,
+				Title:  "BIMI record is malformed",
+				Detail: "The l= tag must be an https: URL to the SVG logo, or empty to decline: " + rec,
+			})
+		case authority != "" && !isHTTPSURL(authority):
+			out = append(out, Finding{
+				ID: "dns.bimi", Severity: SeverityLow, Passed: false,
+				Title:  "BIMI record is malformed",
+				Detail: "The a= tag must be an https: URL to the authority evidence (VMC/CMC): " + rec,
+			})
+		default:
+			detail := "BIMI logo published: " + logo + "."
+			if authority != "" {
+				detail += " Authority evidence: " + authority + "."
+			}
+			out = append(out, Finding{
+				ID: "dns.bimi", Severity: SeverityInfo, Passed: true,
+				Title: "BIMI record", Detail: detail,
+			})
+		}
+	} else {
+		out = append(out, Finding{
+			ID: "dns.bimi", Severity: SeverityInfo, Passed: true,
+			Title: "BIMI not published", Detail: "No default._bimi record. BIMI is optional and unscored; it shows a logo in supporting inboxes once DMARC is at quarantine or reject.",
 		})
 	}
 
@@ -263,4 +327,46 @@ func dohQuery(ctx context.Context, name, recordType string) (bool, []string, err
 		answers = append(answers, a.Data)
 	}
 	return payload.AD, answers, nil
+}
+
+// recordTags parses a semicolon-separated tag=value DNS record (DMARC,
+// TLS-RPT, BIMI style). Tag names are lowercased; the first occurrence
+// of a tag wins.
+func recordTags(record string) map[string]string {
+	tags := map[string]string{}
+	for _, part := range strings.Split(record, ";") {
+		name, value, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			continue
+		}
+		if _, seen := tags[name]; !seen {
+			tags[name] = strings.TrimSpace(value)
+		}
+	}
+	return tags
+}
+
+// validReportURI reports whether a TLS-RPT rua value holds at least one
+// usable destination. RFC 8460 allows a comma-separated list of mailto:
+// and https: URIs; anything else receives no reports.
+func validReportURI(rua string) bool {
+	for _, uri := range strings.Split(rua, ",") {
+		uri = strings.TrimSpace(uri)
+		if strings.HasPrefix(strings.ToLower(uri), "mailto:") && strings.Contains(uri, "@") {
+			return true
+		}
+		if isHTTPSURL(uri) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHTTPSURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != ""
 }

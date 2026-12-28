@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - SECURITY.md with the vulnerability reporting policy: private
   reporting through the repository Security tab, latest release only.
+- TLS-RPT check (`_smtp._tls`): a missing record is a low finding,
+  and a record without a usable `rua` destination (`mailto:` or
+  `https:`) is flagged, since its reports would go nowhere.
+- BIMI check (`default._bimi`): reported for inventory and never
+  scored when absent or explicitly declined, because BIMI is a brand
+  indicator that needs DMARC enforcement rather than a security
+  control. A published record whose logo (`l=`) or authority evidence
+  (`a=`) is not an HTTPS URL is flagged as malformed.
+
+### Fixed
+
+- Email-authentication records (SPF, DMARC, DKIM, MTA-STS, TLS-RPT,
+  BIMI, CAA, DNSSEC) are read from the apex domain when the site
+  redirects to `www.`, instead of being looked up under `www.` where
+  they never exist and reported missing.
 
 ## [0.5.0] - 2026-12-22
 

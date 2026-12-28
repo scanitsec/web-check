@@ -358,6 +358,7 @@ func checkCookies(cookies []*http.Cookie, https bool) []Finding {
 }
 
 func checkDNS(ctx context.Context, host string, lookupTXT func(ctx context.Context, name string) ([]string, error)) []Finding {
+	host = dnsHost(host)
 	if host == "" || net.ParseIP(host) != nil {
 		return nil
 	}
@@ -418,6 +419,14 @@ func dmarcPolicy(record string) string {
 		}
 	}
 	return ""
+}
+
+// dnsHost returns the host email-authentication records are read from.
+// Those records live on the organizational domain, so a site that
+// redirects its apex to www. must not have SPF/DMARC/DKIM looked up
+// under www., where they never exist.
+func dnsHost(host string) string {
+	return strings.TrimPrefix(strings.ToLower(host), "www.")
 }
 
 // Score converts findings into a 0-100 score and an A-F grade.
