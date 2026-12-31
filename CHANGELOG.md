@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Authenticated staging checks: `--header "Name: Value"` and
+  `--header-env VAR` (both repeatable) send credential headers to the
+  target host, covering basic auth, bearer tokens, session cookies and
+  platform protection bypasses. Values are never recorded in the
+  report, are stripped on redirects to another host or from HTTPS to
+  HTTP, and are never sent on the plain-HTTP upgrade probe. A target
+  that still answers 401/403 is called out in the report, and
+  `--active` probes carry the same headers.
+
 - SECURITY.md with the vulnerability reporting policy: private
   reporting through the repository Security tab, latest release only.
 - TLS-RPT check (`_smtp._tls`): a missing record is a low finding,

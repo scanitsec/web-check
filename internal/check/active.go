@@ -25,7 +25,10 @@ var exposedPaths = []struct {
 	{"/.DS_Store", SeverityLow, ".DS_Store leaks the directory listing of the site"},
 }
 
-func checkExposedFiles(ctx context.Context, client *http.Client, base *url.URL, timeout time.Duration) []Finding {
+// The probes go to the same origin the scan already reached, so they
+// carry the same user headers: a staging wall that blocks the probes
+// would otherwise report every exposed file as absent.
+func checkExposedFiles(ctx context.Context, client *http.Client, base *url.URL, timeout time.Duration, headers http.Header) []Finding {
 	var out []Finding
 	for _, probe := range exposedPaths {
 		target := *base
@@ -38,6 +41,7 @@ func checkExposedFiles(ctx context.Context, client *http.Client, base *url.URL, 
 			continue
 		}
 		req.Header.Set("User-Agent", userAgent)
+		applyHeaders(req, headers)
 		resp, err := client.Do(req)
 		if err != nil {
 			cancel()

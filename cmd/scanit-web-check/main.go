@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -42,11 +43,14 @@ func main() {
 		concurrency = flag.Int("concurrency", 5, "parallel scans when checking multiple targets")
 		active      = flag.Bool("active", false, "also probe classic exposed files (.env, .git/config, backups); only on sites you own or may test")
 	)
+	var headerFlags, headerEnvFlags stringListFlag
+	flag.Var(&headerFlags, "header", "send a custom header to the target host, for staging behind a login wall: --header \"Authorization: Bearer ...\" (repeatable; prefer --header-env for secrets)")
+	flag.Var(&headerEnvFlags, "header-env", "read a \"Name: Value\" header from this environment variable, so the secret stays out of the command line (repeatable)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: scanit-web-check [flags] <domain-or-url> [more targets...]\n       scanit-web-check history <domain>\n       scanit-web-check update\n\n")
 		fmt.Fprintf(os.Stderr, "Checks the public security posture of a website: response headers,\ncookie flags, TLS and DNS email authentication (SPF/DMARC).\n\nFlags:\n")
 		flag.PrintDefaults()
-		fmt.Fprintf(os.Stderr, "\nExamples:\n  scanit-web-check example.com\n  scanit-web-check --tui example.com\n  scanit-web-check --export csv example.com\n  scanit-web-check --file clientes.txt --export csv\n  scanit-web-check --baseline last.json --quiet --file clientes.txt\n  scanit-web-check --history example.com\n  scanit-web-check history example.com\n  scanit-web-check update\n")
+		fmt.Fprintf(os.Stderr, "\nExamples:\n  scanit-web-check example.com\n  scanit-web-check --tui example.com\n  scanit-web-check --export csv example.com\n  scanit-web-check --file clientes.txt --export csv\n  scanit-web-check --baseline last.json --quiet --file clientes.txt\n  scanit-web-check --history example.com\n  scanit-web-check --header-env STAGING_AUTH https://staging.example.com\n  scanit-web-check history example.com\n  scanit-web-check update\n")
 	}
 	flag.Parse()
 
@@ -64,6 +68,11 @@ func main() {
 	}
 	if *concurrency < 1 {
 		fmt.Fprintln(os.Stderr, "error: --concurrency must be at least 1")
+		os.Exit(2)
+	}
+	headers, err := collectHeaders(headerFlags, headerEnvFlags, os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(2)
 	}
 	targets := flag.Args()
@@ -98,7 +107,7 @@ func main() {
 		}
 	}
 
-	reports, failures := scanAll(targets, *timeout, *concurrency, *active)
+	reports, failures := scanAll(targets, *timeout, *concurrency, *active, headers)
 	for target, err := range failures {
 		fmt.Fprintf(os.Stderr, "error: %s: %v\n", target, err)
 	}
@@ -200,7 +209,7 @@ func printReports(reports []*check.Report, baselines map[string]*check.Report, a
 	return regressed
 }
 
-func scanAll(targets []string, timeout time.Duration, concurrency int, active bool) ([]*check.Report, map[string]error) {
+func scanAll(targets []string, timeout time.Duration, concurrency int, active bool, headers http.Header) ([]*check.Report, map[string]error) {
 	type result struct {
 		target string
 		rep    *check.Report
@@ -214,7 +223,7 @@ func scanAll(targets []string, timeout time.Duration, concurrency int, active bo
 		go func() {
 			defer wg.Done()
 			for target := range jobs {
-				rep, err := check.Run(context.Background(), target, check.Options{Timeout: timeout, Active: active})
+				rep, err := check.Run(context.Background(), target, check.Options{Timeout: timeout, Active: active, Headers: headers})
 				results <- result{target, rep, err}
 			}
 		}()
@@ -289,6 +298,50 @@ func runHistory(args []string) {
 		fmt.Printf("%s  score %3d  grade %s  %s\n",
 			r.CheckedAt.Format("2006-01-02 15:04"), r.Score, r.Grade, r.FinalURL)
 	}
+}
+
+// stringListFlag collects a repeatable string flag.
+type stringListFlag []string
+
+func (f *stringListFlag) String() string { return strings.Join(*f, ", ") }
+
+func (f *stringListFlag) Set(value string) error {
+	*f = append(*f, value)
+	return nil
+}
+
+// collectHeaders builds the custom headers for authenticated staging
+// checks from --header values and --header-env variable names. Errors
+// name the flag or the variable, never the header value, which may be
+// a secret.
+func collectHeaders(rawHeaders, envNames []string, getenv func(string) string) (http.Header, error) {
+	headers := http.Header{}
+	add := func(raw, source string) error {
+		name, value, err := check.ParseHeader(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", source, err)
+		}
+		headers.Add(name, value)
+		return nil
+	}
+	for _, raw := range rawHeaders {
+		if err := add(raw, "--header"); err != nil {
+			return nil, err
+		}
+	}
+	for _, envName := range envNames {
+		raw := getenv(envName)
+		if raw == "" {
+			return nil, fmt.Errorf("--header-env %s: environment variable is empty or not set; export it first, for example export %s='Authorization: Bearer ...'", envName, envName)
+		}
+		if err := add(raw, "--header-env "+envName); err != nil {
+			return nil, err
+		}
+	}
+	if len(headers) == 0 {
+		return nil, nil
+	}
+	return headers, nil
 }
 
 // exitCode returns 3 when a CI threshold is set and the score falls below

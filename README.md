@@ -135,6 +135,36 @@ to move, `e` to export, `q` to quit.
   `/.git/config`, `/wp-config.php.bak`, `/backup.zip`, `/phpinfo.php` and
   `/.DS_Store`, ignoring HTML catch-all routes to avoid false positives.
 
+## Authenticated staging checks
+
+Staging often sits behind a login wall, basic auth or a platform
+protection bypass, and without credentials the scan only ever sees the
+challenge page. Send the credential as a header, which covers basic
+auth, bearer tokens, session cookies and platform bypass headers with
+one mechanism:
+
+```bash
+export STAGING_AUTH='Authorization: Basic dXNlcjpwYXNz'
+scanit-web-check --header-env STAGING_AUTH https://staging.example.com
+scanit-web-check --header 'X-Vercel-Protection-Bypass: <token>' https://staging.example.com
+```
+
+`--header` and `--header-env` are repeatable. Prefer `--header-env`
+for secrets: a value on the command line lands in shell history and is
+visible in the process list, while an environment variable is neither.
+
+Header values are treated as secrets. They are sent only to the target
+host: a redirect to another host, or from HTTPS down to HTTP, strips
+them first, and the plain-HTTP upgrade probe never carries them. The
+report names the headers that were sent but never records their
+values, so an exported report is safe to share. If the target still
+answers 401 or 403, the report says so, because the findings then
+describe the challenge page rather than the application. Combined with
+`--active`, the exposed-file probes carry the same headers, since a
+staging wall would otherwise make every probed file look absent. Only
+send credentials to sites you own or are authorized to test, and use a
+staging-only credential, never a production one.
+
 ### Active mode warning
 
 `--active` changes the character of the tool from passive to active
@@ -283,6 +313,8 @@ Keeping 3 distinct from 1 lets CI tell "the site got worse" apart from
 --export string     export the scan to a file: csv, json, txt, html, sarif or junit
 --fail-under int    exit with code 3 when the score is below this threshold (0-100)
 --file string       read targets from a file, one per line, # comments allowed
+--header value      send a custom header to the target host, for staging behind a login wall (repeatable)
+--header-env value  read a "Name: Value" header from this environment variable, keeping the secret off the command line (repeatable)
 --history           save each scan under ~/.scanit/history/<host>/
 --json              print the report as JSON
 --output string     export destination path
@@ -316,7 +348,6 @@ macOS, Linux and Windows with SHA-256 checksums.
 
 - Compare-tag and release automation in CI once workflow permissions allow.
 - Version-to-CVE matching for fingerprinted stacks.
-- Authenticated checks for staging environments.
 
 ## Support
 

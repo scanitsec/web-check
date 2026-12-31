@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +23,35 @@ func TestExitCode(t *testing.T) {
 		if got := exitCode(c.score, c.failUnder); got != c.want {
 			t.Errorf("exitCode(%d, %d) = %d, want %d", c.score, c.failUnder, got, c.want)
 		}
+	}
+}
+
+func TestCollectHeaders(t *testing.T) {
+	env := map[string]string{"STAGING_AUTH": "Authorization: Bearer s3cr3t"}
+	getenv := func(name string) string { return env[name] }
+
+	headers, err := collectHeaders(
+		[]string{"X-Staging-Bypass: token-1", "X-Staging-Bypass: token-2"},
+		[]string{"STAGING_AUTH"}, getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := headers.Values("X-Staging-Bypass"); len(got) != 2 {
+		t.Errorf("repeatable --header should keep both values, got %v", got)
+	}
+	if headers.Get("Authorization") != "Bearer s3cr3t" {
+		t.Errorf("--header-env value not collected: %v", headers)
+	}
+
+	if _, err := collectHeaders(nil, []string{"MISSING_VAR"}, getenv); err == nil ||
+		!strings.Contains(err.Error(), "MISSING_VAR") {
+		t.Errorf("empty --header-env should name the variable, got %v", err)
+	}
+	if _, err := collectHeaders([]string{"Host: staging.example"}, nil, getenv); err == nil {
+		t.Error("Host header should be rejected")
+	}
+	if headers, err := collectHeaders(nil, nil, getenv); err != nil || headers != nil {
+		t.Errorf("no flags should mean no headers, got %v/%v", headers, err)
 	}
 }
 
