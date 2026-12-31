@@ -52,7 +52,9 @@ func checkRedirects(chain *redirectChain, start, final string) []Finding {
 }
 
 // checkHTTPUpgrade probes the plain HTTP version and expects a redirect
-// to HTTPS. Skipped when the target already is HTTP.
+// to HTTPS. Skipped when the target already is HTTP. The user's custom
+// headers are deliberately not sent here: this probe travels in clear
+// text, and a staging credential must never do that.
 func checkHTTPUpgrade(ctx context.Context, client *http.Client, final *url.URL, timeout time.Duration) []Finding {
 	if final.Scheme != "https" || net.ParseIP(final.Hostname()) != nil {
 		return nil

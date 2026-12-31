@@ -58,6 +58,11 @@ type Options struct {
 	// Active enables exposed-file probing. Only use it on sites you own
 	// or are authorized to test.
 	Active bool
+	// Headers are sent with the request to the target host, for staging
+	// environments behind a login wall or a platform protection bypass.
+	// Values are secrets: they never reach the report and are stripped
+	// on cross-host or HTTPS-to-HTTP redirects. See auth.go.
+	Headers http.Header
 }
 
 const userAgent = "scanit-web-check (+https://github.com/scanitsec/webcheck)"
@@ -102,6 +107,7 @@ func Run(ctx context.Context, target string, opts Options) (*Report, error) {
 	client := *baseClient
 	previousRedirect := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		stripHeadersOnRedirect(req, via, opts.Headers)
 		if err := chain.checkRedirect(req, via); err != nil {
 			return err
 		}
@@ -123,6 +129,7 @@ func Run(ctx context.Context, target string, opts Options) (*Report, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
+	applyHeaders(req, opts.Headers)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -150,8 +157,9 @@ func Run(ctx context.Context, target string, opts Options) (*Report, error) {
 	report.Findings = append(report.Findings, checkDNS(ctx, resp.Request.URL.Hostname(), lookupTXT)...)
 	report.Findings = append(report.Findings, checkEmailDNS(ctx, resp.Request.URL.Hostname(), lookupTXT, doh)...)
 	report.Findings = append(report.Findings, fingerprint(resp.Header, body)...)
+	report.Findings = append(report.Findings, authenticatedFinding(opts.Headers, resp.StatusCode)...)
 	if opts.Active {
-		report.Findings = append(report.Findings, checkExposedFiles(ctx, baseClient, resp.Request.URL, opts.Timeout)...)
+		report.Findings = append(report.Findings, checkExposedFiles(ctx, baseClient, resp.Request.URL, opts.Timeout, opts.Headers)...)
 	}
 	report.Score, report.Grade = Score(report.Findings)
 	return report, nil
